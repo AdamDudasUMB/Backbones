@@ -1,0 +1,178 @@
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import networkx as nx
+import matplotlib.pyplot as cm
+import re
+
+# USER PARAMETERS
+
+DATA_FILE = "1-wine.csv"
+
+MST_LAYOUT = "circular"      # "circular" or "hierarchical"
+MST_ROOT = None              # input the root attribute
+
+data = pd.read_csv(DATA_FILE, sep=';')
+data = data.select_dtypes(include=[np.number])
+
+corr = data.corr(method='spearman').round(3)
+
+# CORRELATION GRAPH VISUALIZATION (non-parametric version of the model)
+
+G = nx.Graph()
+
+for i in range(len(corr)):
+    for j in range(i + 1, len(corr)):
+        weight = corr.iloc[i, j]
+
+        if weight != 0:
+            G.add_edge(
+                corr.index[i],
+                corr.columns[j],
+                weight=weight,
+                abs_weight=abs(weight)
+            )
+
+print("Full graph edges:", len(G.edges))
+
+# IDENTIFICATION OF THE BACKBONE (maximum spanning tree)
+
+T = nx.maximum_spanning_tree(G, weight='abs_weight')
+
+print("MST edges:", len(T.edges))
+
+# BACKBONE VISUALIZATION LAYOUTS 
+
+def hierarchical_layout(G, root):
+
+    pos = {}
+    
+    # count leaves in subtree
+    def count_leaves(node, parent=None):
+        children = [n for n in G.neighbors(node) if n != parent]
+        
+        if len(children) == 0:
+            return 1
+        
+        return sum(count_leaves(child, node) for child in children)
+
+    # recursive positioning
+    def place(node, parent, x_min, x_max, depth):
+
+        pos[node] = ((x_min + x_max) / 2, -depth)
+
+        children = [n for n in G.neighbors(node) if n != parent]
+
+        if not children:
+            return
+
+        total = sum(count_leaves(child, node) for child in children)
+
+        current_x = x_min
+
+        for child in children:
+
+            leaves = count_leaves(child, node)
+
+            span = (x_max - x_min) * leaves / total
+
+            place(child, node, current_x, current_x + span, depth + 1)
+
+            current_x += span
+
+    place(root, None, 0, 1, 0)
+
+    return pos
+
+# VISUALIZATION SETTINGS
+
+pos_full = nx.circular_layout(G)
+
+if MST_LAYOUT == "hierarchical":
+
+    if MST_ROOT is None:
+        MST_ROOT = list(T.nodes())[0]
+
+    pos_tree = hierarchical_layout(T, MST_ROOT)
+
+else:
+
+    pos_tree = nx.circular_layout(T)
+
+#nodes
+
+unique_nodes = list(G.nodes)
+num_nodes = len(unique_nodes)
+
+colormap = cm.get_cmap('Pastel1', num_nodes)
+
+node_color_map = {
+    node: colormap(i) for i, node in enumerate(unique_nodes)
+}
+
+
+multiline_labels = {
+    node: '\n'.join(re.split(r'[_\s]+', node)) for node in G.nodes()
+}
+
+#draw
+
+def draw_graph(graph, pos, title):
+
+    plt.figure(figsize=(12,10))
+    ax = plt.gca()
+
+    nx.draw_networkx_edges(
+        graph,
+        pos,
+        width=1,
+        edge_color='black'
+    )
+
+    nx.draw_networkx_nodes(
+        graph,
+        pos,
+        node_size=100,
+        node_color='skyblue',
+        edgecolors='darkblue'
+    )
+
+    for node, (x,y) in pos.items():
+
+        plt.text(
+            x,
+            y,
+            multiline_labels[node],
+            fontsize=8,
+            ha='center',
+            va='center',
+            bbox=dict(
+                facecolor=node_color_map[node],
+                edgecolor='black',
+                boxstyle='round,pad=0.3'
+            )
+        )
+
+    edge_labels = {
+        (u,v): f"{d['weight']:.3f}"
+        for u,v,d in graph.edges(data=True)
+    }
+
+    nx.draw_networkx_edge_labels(
+        graph,
+        pos,
+        edge_labels=edge_labels,
+        font_size=8,
+        label_pos=0.4,
+        bbox=dict(facecolor='white', edgecolor='none', pad=0.2)
+    )
+
+    plt.title(title, fontsize=16)
+    plt.axis('off')
+    plt.savefig(f"SE_{title}_h.png", dpi = 900)
+
+#execution of functions
+
+draw_graph(G, pos_full, "Full Correlation Graph")
+
+draw_graph(T, pos_tree, f"Maximum Spanning Tree ({MST_LAYOUT} layout)")
